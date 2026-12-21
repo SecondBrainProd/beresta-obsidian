@@ -837,7 +837,7 @@ export default class BerestaPlugin extends Plugin {
       newTab: () => workspace.getLeaf("tab"),
       open: async (leaf, path) => {
         const file = this.app.vault.getAbstractFileByPath(path);
-        if (file instanceof TFile) await leaf.openFile(file);
+        if (file instanceof TFile) await leaf.openFile(file, { active: true });
       },
     };
   }

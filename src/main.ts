@@ -12,6 +12,7 @@ import {
   type VaultNote,
 } from "./binding/binding-view";
 import { commandSpecs, type CommandActions } from "./commands";
+import { showCreatedNote, showNote, type NoteTabs } from "./open-note";
 import { FormatTemplates, notePathFor } from "./formats";
 import { FORMAT_KEY, renderNote } from "./render/note";
 import { BookChoiceModal, BookPickModal, FormatPickModal, OfferDefaultsModal } from "./ui/format-modals";
@@ -677,7 +678,8 @@ export default class BerestaPlugin extends Plugin {
       const path = choice.notes[0];
       this.runner.forgetSnapshot();
       await this.runChoice({ only: new Set(choice.notes) });
-      await this.app.workspace.openLinkText(path, "", false);
+      // Рядом, а не вместо: текущую вкладку человека не замещаем (20261221).
+      await showNote(this.noteTabs(), path);
       new Notice(fill(this.words.formats.refreshed, { path }), 6_000);
       return;
     }
@@ -762,7 +764,7 @@ export default class BerestaPlugin extends Plugin {
       }
       if (this.app.vault.getAbstractFileByPath(path) instanceof TFile) {
         new Notice(fill(this.words.formats.noteExists, { path }), 8_000);
-        if (books.length === 1) await this.app.workspace.openLinkText(path, "", false);
+        if (books.length === 1) await showNote(this.noteTabs(), path);
         continue;
       }
       if (format !== undefined) {
@@ -783,8 +785,9 @@ export default class BerestaPlugin extends Plugin {
     // раннер счёл бы, что смотреть не на что, и заметку не завёл бы.
     this.runner.forgetSnapshot();
     const release = this.formats.expectCreating(creatingFormats);
+    let run: RunOutcome | undefined;
     try {
-      await this.runChoice({
+      run = await this.runChoice({
         alsoBind: bindings,
         creating: new Set(bindings.keys()),
         only: new Set(bindings.keys()),
@@ -795,13 +798,48 @@ export default class BerestaPlugin extends Plugin {
     }
     if (bindings.size === 1) {
       const [path] = bindings.keys();
-      if (this.app.vault.getAbstractFileByPath(path) instanceof TFile) {
-        await this.app.workspace.openLinkText(path, "", false);
+      // Только полный перенос открывает заметку — в новой вкладке рядом или
+      // переключением на уже открытую (слово владельца 20261221). Неполный —
+      // ни одной вкладки: о беде уже сказал проход своими словами.
+      const shown = await showCreatedNote(this.noteTabs(), run?.report, path);
+      if (shown !== undefined) {
         // Заметка открылась — и всё же словами, где она: из панели привязки
         // уведомление есть, а из палитры не было (приёмка 20261012, Н10).
         new Notice(fill(this.words.formats.noteCreated, { path }), 6_000);
       }
     }
+  }
+
+  /**
+   * Вкладки Obsidian для `open-note.ts`. Путь берётся из состояния вкладки, а
+   * не из `MarkdownView`: фоновая вкладка после запуска Obsidian отложена
+   * (вид ещё не загружен), и по виду её заметку не узнать — открылась бы
+   * вторая вкладка той же заметки.
+   */
+  private noteTabs(): NoteTabs<WorkspaceLeaf> {
+    const workspace = this.app.workspace;
+    return {
+      leaves: () => {
+        const found: WorkspaceLeaf[] = [];
+        workspace.iterateAllLeaves((leaf) => {
+          if (leaf.getViewState().type === "markdown") found.push(leaf);
+        });
+        return found;
+      },
+      pathOf: (leaf) => {
+        const file = leaf.getViewState().state?.file;
+        return typeof file === "string" ? file : undefined;
+      },
+      reveal: async (leaf) => {
+        await workspace.revealLeaf(leaf);
+        workspace.setActiveLeaf(leaf, { focus: true });
+      },
+      newTab: () => workspace.getLeaf("tab"),
+      open: async (leaf, path) => {
+        const file = this.app.vault.getAbstractFileByPath(path);
+        if (file instanceof TFile) await leaf.openFile(file);
+      },
+    };
   }
 
   /** «Назначить формат этой заметке» (Р9): свойство и перерисовка блоков. */
@@ -954,7 +992,17 @@ export default class BerestaPlugin extends Plugin {
       .filter((one) => one !== "");
   }
 
-  /** Все заметки хранилища текстом — нужны только экрану привязки. */
+  /**
+   * Все заметки хранилища текстом — нужны только экрану привязки.
+   *
+   * Рекомендация каталога к 0.3.3 (Vault Enumeration), сверено 20261123:
+   * сузить до папки выгрузки здесь нельзя. Экран привязки ищет СОБСТВЕННЫЕ
+   * заметки человека о книге, а они живут вне папки выгрузки (у владельца —
+   * `Base/Библиотека/`, замер 20260815); в папке выгрузки лежат заметки,
+   * которые плагин заводит сам и которые уже привязаны. Перечисление идёт
+   * только по команде человека; фоновое перечисление на каждый такт опроса
+   * снято в 0.3.4 (`BindingIndex`).
+   */
   private async allNotes(): Promise<VaultNote[]> {
     const notes: VaultNote[] = [];
     for (const file of this.app.vault.getMarkdownFiles()) {

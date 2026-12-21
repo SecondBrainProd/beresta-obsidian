@@ -122,6 +122,14 @@ It never touches a path outside the vault, and it does not shell out — there i
 
 The Beresta app, for its part, writes to `.beresta/` and to nothing else in the vault — the app enforces that on its side and tests it.
 
+## Vault enumeration
+
+The plugin lists the notes of the whole vault (`vault.getMarkdownFiles()`) in three places and nowhere else. It never calls `vault.getFiles()`. Each place lists the whole vault on purpose, because what it looks for can be anywhere:
+
+- **Which notes are bound to which books.** A note is bound by the `beresta-book-id` property in its frontmatter, and you may bind a book to a note in any folder — the binding screen offers exactly that. So the plugin lists the vault **once when it loads** (and once more when Obsidian finishes indexing a cold vault), reads only the property from `metadataCache`, and from then on keeps the list up to date from Obsidian's events (`metadataCache.changed`, `vault.rename`, `vault.delete`). It does not list the vault on every five-second check. Limiting it to the export folder would lose every note you bound elsewhere.
+- **The command “Bind books to notes”.** When you run it, the plugin reads the notes of the vault to find the ones that look like a note about each book: by file name, `aliases`, title, and fields such as `**Название**:` or Readwise's `- Full Title:`. Your own book notes usually live outside the export folder, so this is the point of the command. It runs only when you run the command, never in the background, and nothing is written until you press “Bind the chosen”.
+- **The note-template field in the format settings.** As you type, it suggests note paths, so you can pick a template wherever you keep it, as Templater and Zotero Integration do. The list is taken **once when the suggestion opens**, not on every keystroke, and dropped when it closes.
+
 ## Not tested
 
 - **Mobile.** The plugin declares no `isDesktopOnly`, because it honestly uses neither Node nor the network and has no reason to be desktop-only. But everything above was measured on macOS. Mobile Obsidian is untested, and until it is measured, working there is not a promise. (The snapshot itself is not the obstacle: Beresta for iPhone and iPad writes it into the vault folder you pick in Files, and a vault synced over from a Mac carries it too. What is unmeasured is the plugin reading it inside mobile Obsidian.)
